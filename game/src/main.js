@@ -354,7 +354,10 @@ class Game {
         this.showResult(true, '★ ' + def.name + ' COMPLETE', msg);
       }
     } else {
-      this.winHold = 0;
+      // decay slowly instead of resetting: a ball that bounces off the
+      // flagpole or a tower that wobbles still counts if it spends most
+      // of its time in the zone
+      this.winHold = Math.max(0, this.winHold - dt * 0.5);
     }
   }
 

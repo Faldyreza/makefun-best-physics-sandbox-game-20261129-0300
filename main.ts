@@ -6,7 +6,7 @@
 //
 // Local check:  mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts
 
-import { cpSync, existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
@@ -37,8 +37,21 @@ if (existsSync(join(repoRoot, 'screenshots'))) {
   cpSync(join(repoRoot, 'screenshots'), join(outDir, 'screenshots'), { recursive: true });
 }
 
+// Fail fast on a missing entry point instead of shipping a dossier for a
+// broken game, and report what was staged so a bad run is obvious.
+if (!existsSync(join(outDir, 'game', 'index.html'))) {
+  console.error('main.ts: game/index.html missing after copy — refusing to build a dossier');
+  process.exitCode = 1;
+  process.exit(1);
+}
+const shotCount = existsSync(join(outDir, 'screenshots'))
+  ? readdirSync(join(outDir, 'screenshots')).filter((f) => statSync(join(outDir, 'screenshots', f)).isFile()).length
+  : 0;
+
 try {
-  writeFileSync(join(outDir, 'dossier.json'), buildDossier(outDir, caps));
+  const dossier = buildDossier(outDir, caps);
+  writeFileSync(join(outDir, 'dossier.json'), dossier);
+  console.log(`main.ts: staged game/ + ${shotCount} screenshot(s), dossier ${dossier.length} bytes`);
 } catch (err) {
   if (err instanceof DossierError) {
     console.error(`main.ts: dossier refused: ${err.message}`);

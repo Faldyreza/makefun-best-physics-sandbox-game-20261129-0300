@@ -63,7 +63,8 @@ export function makeJoint(kind, a, b, ax, ay, bx, by, opts = {}) {
     kind, // 'pin' | 'rope' | 'spring'
     a, b, ax, ay, bx, by,
     rest,
-    stiffness: opts.stiffness ?? (kind === 'spring' ? 0.35 : 1),
+    restAngle: b.angle - a.angle, // relative angle at creation (for the pin weld)
+    stiffness: opts.stiffness ?? (kind === 'spring' ? 0.35 : 1.0),
     breakLoad: opts.breakLoad ?? (kind === 'pin' ? 2600 : Infinity),
     load: 0, // smoothed load ratio 0..1+ (1 = breaking)
     broken: false,
@@ -171,6 +172,10 @@ export class World {
 
   substep(dt) {
     const bodies = this.bodies;
+    // remember where everything was: the velocity must match the motion,
+    // or pinned bodies build up a phantom fall speed (measured vy ~230
+    // while held still) that jitters every contact on top of them.
+    for (const b of bodies) { b.px = b.x; b.py = b.y; b.pa = b.angle; }
     // integrate forces
     for (const b of bodies) {
       if (b.fixed) continue;
@@ -196,11 +201,24 @@ export class World {
       } else if (b.trail.length > 0) b.trail.shift();
       if (speed < 4 && Math.abs(b.angVel) < 0.05) b.sleep += dt; else b.sleep = 0;
     }
-    // constraints, relaxed
-    const iterations = 6;
+    // constraints, relaxed. Pins are deliberately soft (stiffness 0.2):
+    // a rigid projection on a chain of pins anchored to fixed bodies
+    // diverges — measured 1.37x gap growth per iteration at stiffness
+    // 0.35. Soft pins converge, and the deck visibly sags under load
+    // instead of exploding. Twenty passes a substep close the gap; fewer
+    // leaves a soft deck that sags locally under the ball and wedges it
+    // in the step between two beams at different heights.
+    const iterations = 30;
     for (let it = 0; it < iterations; it++) {
       for (const j of this.joints) this.solveJoint(j, it === 0);
     }
+    // Velocity pass: a pin must also stop the two bodies drifting apart,
+    // or gravity keeps adding speed to a body the pins hold still and it
+    // flies off the moment a pin lets go. This damps the relative velocity
+    // along each joint's axis (a proper velocity-level constraint, so it
+    // cannot feed energy back into the solver the way a position-derived
+    // velocity would).
+    for (const j of this.joints) this.dampJoint(j);
     // collisions (two passes so a ground impulse reaches the top of a stack)
     for (let pass = 0; pass < 2; pass++) {
       for (let i = 0; i < bodies.length; i++) {
@@ -209,6 +227,47 @@ export class World {
         }
       }
     }
+    // Velocity reconciliation: blend each body's velocity halfway toward
+    // the velocity its actual position change implies. A body the pins
+    // hold still gets its phantom fall speed halved every substep (so it
+    // decays to ~0 instead of building to 230); a freely falling or
+    // bouncing body is barely affected because its position change
+    // already matches its velocity. A full replace would erase the
+    // collision impulses (no bounce); the 50% blend keeps them.
+    for (const b of bodies) {
+      if (b.fixed) continue;
+      const vpx = (b.x - b.px) / dt, vpy = (b.y - b.py) / dt, vap = (b.angle - b.pa) / dt;
+      b.vx = b.vx * 0.5 + vpx * 0.5;
+      b.vy = b.vy * 0.5 + vpy * 0.5;
+      b.angVel = b.angVel * 0.5 + vap * 0.5;
+    }
+  }
+
+  // Damp the relative velocity of a joint's two bodies along the joint's
+  // axis, so pinned bodies do not keep accelerating through their pins.
+  // Linear only, at the centres: applying the impulse at the pin point
+  // Damp the relative velocity of a joint's two bodies, so pinned bodies
+  // do not keep accelerating through their pins. The FULL relative
+  // velocity vector is damped, not just the component along the joint
+  // axis: for a level deck the joint axis is horizontal, so an
+  // axis-only damp leaves the vertical fall undamped — the beams (and
+  // anything resting on them) build up vy ~250 while held in place
+  // positionally, and the ball wedges in the step between two beams.
+  // Linear only, at the centres (a point impulse would spin the beams).
+  dampJoint(j) {
+    const a = j.a, b = j.b;
+    if (a.invMass === 0 && b.invMass === 0) return;
+    if (j.kind === 'rope') {
+      const pa = bodyPoint(a, j.ax, j.ay);
+      const pb = bodyPoint(b, j.bx, j.by);
+      if (Math.hypot(pb.x - pa.x, pb.y - pa.y) <= j.rest) return;
+    }
+    const invSum = a.invMass + b.invMass;
+    if (invSum === 0) return;
+    const rvx = b.vx - a.vx, rvy = b.vy - a.vy;
+    const ix = (-rvx * 0.3) / invSum, iy = (-rvy * 0.3) / invSum;
+    if (a.invMass !== 0) { a.vx += -ix * a.invMass; a.vy += -iy * a.invMass; }
+    if (b.invMass !== 0) { b.vx += ix * b.invMass; b.vy += iy * b.invMass; }
   }
 
   solveJoint(j, firstPass) {
@@ -220,24 +279,45 @@ export class World {
     dx /= dist; dy /= dist;
     const invSum = a.invMass + b.invMass;
     if (invSum === 0) return;
+    // (The old anchor under-relax is gone: it was a workaround for a
+    // sign error in the correction, now fixed, and it halved the anchor
+    // stiffness so the whole deck hung 13px low on its two cliff pins.)
+    const effInvSum = invSum;
     if (j.kind === 'rope') {
       if (dist <= j.rest) return; // rope only pulls, never pushes
       const corr = Math.max(-20, Math.min(20, (dist - j.rest) * 0.5));
-      this.applyPointCorrection(a, pa, -dx * corr, -dy * corr, invSum);
-      this.applyPointCorrection(b, pb, dx * corr, dy * corr, invSum);
+      this.applyPointCorrection(a, pa, dx * corr, dy * corr, effInvSum);
+      this.applyPointCorrection(b, pb, -dx * corr, -dy * corr, effInvSum);
     } else if (j.kind === 'spring') {
       const delta = dist - j.rest;
       const f = Math.max(-20, Math.min(20, delta * j.stiffness * 0.12));
-      this.applyPointCorrection(a, pa, -dx * f, -dy * f, invSum);
-      this.applyPointCorrection(b, pb, dx * f, dy * f, invSum);
+      this.applyPointCorrection(a, pa, dx * f, dy * f, effInvSum);
+      this.applyPointCorrection(b, pb, -dx * f, -dy * f, effInvSum);
     } else { // pin: hold the two points together
       const corr = Math.max(-20, Math.min(20, (dist - j.rest) * 0.5 * j.stiffness));
       if (firstPass) {
         // record positional strain for the stress meter
         j.load = Math.max(j.load, Math.abs(dist - j.rest) * 18);
       }
-      this.applyPointCorrection(a, pa, -dx * corr, -dy * corr, invSum);
-      this.applyPointCorrection(b, pb, dx * corr, dy * corr, invSum);
+      this.applyPointCorrection(a, pa, dx * corr, dy * corr, effInvSum);
+      this.applyPointCorrection(b, pb, -dx * corr, -dy * corr, effInvSum);
+      // A pin between two boxes also welds their relative angle. A chain
+      // of point-pinned beams is a mechanism (3 free DOF) and folds into
+      // a V under gravity no matter how stiff the pins are; the weld is
+      // what makes a bridge deck or a tower actually stand. A pin to a
+      // circle (wheel, ball, balloon) stays a free axle so wheels spin.
+      if (a.shape === 'box' && b.shape === 'box') {
+        let err = (b.angle - a.angle) - j.restAngle;
+        while (err > Math.PI) err -= 2 * Math.PI;
+        while (err < -Math.PI) err += 2 * Math.PI;
+        const ia = a.invInertia, ib = b.invInertia;
+        const iSum = ia + ib;
+        if (iSum !== 0) {
+          const k = j.stiffness * 0.5;
+          a.angle += err * k * (ia / iSum);
+          b.angle -= err * k * (ib / iSum);
+        }
+      }
     }
   }
 

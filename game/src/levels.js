@@ -18,12 +18,18 @@ export const LEVELS = {
       // left cliff and right cliff, with a gorge between them
       W.addBody(makeBody({ shape: 'box', x: 170, y: 640, w: 340, h: 160, fixed: true, material: 'rock', color: '#4a5578', player: false }));
       W.addBody(makeBody({ shape: 'box', x: 1110, y: 640, w: 340, h: 160, fixed: true, material: 'rock', color: '#4a5578', player: false }));
-      // the ball that must cross, and its flag. A small fixed slope under the
+      // the ball that must cross, and its flag. A fixed slope under the
       // ball gets it rolling to the right on its own; its low end meets the
-      // bridge deck so the ball rolls straight on.
-      W.addBody(makeBody({ shape: 'box', x: 200, y: 552, w: 280, h: 14, angle: 0.06, fixed: true, material: 'steel', color: '#5d6b8c', player: false }));
-      const ball = makeBody({ shape: 'circle', x: 120, y: 520, r: 17, mass: 1.1, material: 'rubber', color: '#ff5b5b', restitution: 0.62, player: false, label: 'ball' });
+      // bridge deck so the ball rolls straight on. The slope is steep
+      // enough (0.10 rad) that the ball arrives with real speed, so a
+      // slightly wavy player deck cannot stall it.
+      W.addBody(makeBody({ shape: 'box', x: 200, y: 547, w: 280, h: 14, angle: 0.1, fixed: true, material: 'steel', color: '#5d6b8c', player: false }));
+      const ball = makeBody({ shape: 'circle', x: 120, y: 520, r: 17, mass: 0.4, material: 'rubber', color: '#ff5b5b', restitution: 0.35, player: false, label: 'ball' });
       W.addBody(ball);
+      // a thin fixed flagpole stops the ball right at the flag so the
+      // win-hold can actually complete (a rolling ball otherwise passes
+      // through the zone and off the right cliff)
+      W.addBody(makeBody({ shape: 'box', x: 1130, y: 528, w: 8, h: 64, fixed: true, material: 'steel', color: '#8a94ad', player: false }));
       const flag = { x: 1130, y: 560, r: 42, kind: 'flag' };
       level.markers.push(flag);
       level.winTarget = ball;
