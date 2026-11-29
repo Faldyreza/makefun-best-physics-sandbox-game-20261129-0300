@@ -1,0 +1,177 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>GRAVITY LAB — physics sandbox</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { height: 100%; overflow: hidden; background: #0a1024; }
+  body { font-family: "Segoe UI", system-ui, sans-serif; color: #dfe8ff; }
+  #app { display: flex; flex-direction: column; height: 100%; }
+  header {
+    display: flex; align-items: center; gap: 10px; padding: 6px 12px;
+    background: linear-gradient(180deg, #16224d, #0e1734);
+    border-bottom: 2px solid #2b3f7d; flex: 0 0 auto; flex-wrap: wrap;
+  }
+  header h1 { font-size: 20px; letter-spacing: 2px; color: #ffd75e; text-shadow: 0 0 12px #b8860b66; white-space: nowrap; }
+  header h1 small { font-size: 11px; color: #9db4e8; letter-spacing: 1px; }
+  .level-tabs { display: flex; gap: 6px; margin-left: 8px; }
+  .level-tabs button {
+    background: #1b2a55; color: #cfe0ff; border: 1px solid #3a529c; border-radius: 6px;
+    padding: 6px 12px; font-size: 13px; font-weight: 700; cursor: pointer;
+  }
+  .level-tabs button.active { background: #ffd75e; color: #201600; border-color: #ffd75e; }
+  .sim-controls { display: flex; gap: 6px; margin-left: auto; align-items: center; }
+  .sim-controls button {
+    background: #24365f; color: #eaf1ff; border: 1px solid #46619f; border-radius: 6px;
+    padding: 6px 10px; font-size: 13px; font-weight: 700; cursor: pointer;
+  }
+  .sim-controls button.on { background: #2f7d4f; border-color: #58c98a; }
+  .sim-controls button.warn { background: #7d2f2f; border-color: #c95858; }
+  #main { display: flex; flex: 1 1 auto; min-height: 0; }
+  #toolbar {
+    flex: 0 0 196px; background: #0e1734; border-right: 2px solid #2b3f7d;
+    padding: 10px 8px; overflow-y: auto;
+  }
+  #toolbar h2 { font-size: 12px; letter-spacing: 2px; color: #8fa8e0; margin: 4px 2px 8px; }
+  .tool {
+    display: flex; align-items: center; gap: 8px; width: 100%; text-align: left;
+    background: #182449; color: #dfe8ff; border: 1px solid #33477f; border-radius: 8px;
+    padding: 7px 9px; margin-bottom: 6px; font-size: 13px; font-weight: 600; cursor: pointer;
+  }
+  .tool:hover { background: #22336b; }
+  .tool.active { background: #ffd75e; color: #201600; border-color: #ffd75e; }
+  .tool .swatch { flex: 0 0 18px; height: 18px; border-radius: 4px; border: 1px solid #ffffff55; }
+  .tool .key { margin-left: auto; font-size: 11px; color: #8fa8e0; }
+  .tool.active .key { color: #5a4a00; }
+  #gravityBox { margin-top: 12px; background: #131f45; border: 1px solid #2b3f7d; border-radius: 8px; padding: 10px; }
+  #gravityBox h2 { margin-top: 0; }
+  #gravityBox label { display: block; font-size: 12px; color: #b9c8ef; margin: 8px 0 3px; }
+  #gravityBox input[type="range"] { width: 100%; accent-color: #ffd75e; }
+  #gravityBox .row { display: flex; gap: 4px; flex-wrap: wrap; }
+  #gravityBox .row button {
+    flex: 1 1 30%; background: #24365f; color: #eaf1ff; border: 1px solid #46619f;
+    border-radius: 5px; padding: 4px 0; font-size: 15px; cursor: pointer;
+  }
+  #gravityBox .row button.active { background: #ffd75e; color: #201600; }
+  #gravityVal { font-size: 12px; color: #ffd75e; font-weight: 700; }
+  #stage { flex: 1 1 auto; position: relative; min-width: 0; background: #070b1c; }
+  #game { display: block; width: 100%; height: 100%; cursor: crosshair; }
+  #hud {
+    position: absolute; top: 8px; right: 10px; display: flex; gap: 8px; flex-wrap: wrap;
+    justify-content: flex-end; pointer-events: none;
+  }
+  .chip {
+    background: #0e1734cc; border: 1px solid #3a529c; border-radius: 6px;
+    padding: 4px 9px; font-size: 12px; font-weight: 700; color: #dfe8ff;
+  }
+  .chip b { color: #ffd75e; }
+  #objective {
+    position: absolute; left: 10px; top: 8px; max-width: 46%;
+    background: #0e1734cc; border: 1px solid #3a529c; border-left: 4px solid #ffd75e;
+    border-radius: 6px; padding: 7px 10px; font-size: 13px; line-height: 1.35; pointer-events: none;
+  }
+  #objective b { color: #ffd75e; }
+  #toast {
+    position: absolute; left: 50%; bottom: 14px; transform: translateX(-50%);
+    background: #ffd75e; color: #201600; font-weight: 800; font-size: 14px;
+    padding: 8px 16px; border-radius: 8px; display: none; box-shadow: 0 4px 18px #000a;
+  }
+  #result {
+    position: absolute; inset: 0; display: none; align-items: center; justify-content: center;
+    background: #05081acc; z-index: 5;
+  }
+  #result .card {
+    background: #101c44; border: 2px solid #ffd75e; border-radius: 14px; padding: 26px 34px;
+    text-align: center; box-shadow: 0 10px 50px #000c; max-width: 520px;
+  }
+  #result h2 { font-size: 30px; color: #ffd75e; margin-bottom: 6px; letter-spacing: 1px; }
+  #result p { font-size: 15px; color: #dfe8ff; margin: 6px 0; line-height: 1.5; }
+  #result .score { font-size: 22px; font-weight: 800; color: #7dff9e; }
+  #result button {
+    margin-top: 14px; background: #ffd75e; color: #201600; border: none; border-radius: 8px;
+    padding: 10px 22px; font-size: 16px; font-weight: 800; cursor: pointer; margin-right: 8px;
+  }
+  #result button.ghost { background: #24365f; color: #eaf1ff; }
+  footer {
+    flex: 0 0 auto; padding: 4px 12px; font-size: 11px; color: #7d90c2;
+    background: #0a1024; border-top: 1px solid #22336b; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  footer b { color: #b9c8ef; }
+</style>
+</head>
+<body>
+<div id="app">
+  <header>
+    <h1>GRAVITY LAB <small>PHYSICS SANDBOX</small></h1>
+    <nav class="level-tabs" id="levelTabs">
+      <button data-level="bridge">BRIDGE</button>
+      <button data-level="tower">TOWER</button>
+      <button data-level="vehicle">CRASH TEST</button>
+      <button data-level="free" class="active">FREE PLAY</button>
+    </nav>
+    <div class="sim-controls">
+      <button id="btnPlay" title="Play / Pause (Space)">▶ PLAY</button>
+      <button id="btnSlow" title="Slow motion (S)">½ SLOW-MO</button>
+      <button id="btnStep" title="Step one frame (.)">STEP ▸</button>
+      <button id="btnLaunch" title="Launch the vehicle (L)">🚀 LAUNCH</button>
+      <button id="btnReset" title="Reset level (R)">↺ RESET</button>
+      <button id="btnClear" class="warn" title="Clear all player parts (C)">✕ CLEAR</button>
+    </div>
+  </header>
+  <div id="main">
+    <aside id="toolbar">
+      <h2>BUILD / SPAWN</h2>
+      <div id="tools"></div>
+      <div id="gravityBox">
+        <h2>GRAVITY</h2>
+        <label>Strength <span id="gravityVal">1.00 g</span></label>
+        <input type="range" id="gravityStrength" min="0" max="2" step="0.05" value="1">
+        <label>Direction</label>
+        <div class="row" id="gravityDir">
+          <button data-dir="down" class="active">↓</button>
+          <button data-dir="up">↑</button>
+          <button data-dir="left">←</button>
+          <button data-dir="right">→</button>
+          <button data-dir="zero">0g</button>
+        </div>
+        <label>Zoom <span id="zoomVal">100%</span></label>
+        <input type="range" id="zoomRange" min="50" max="160" step="10" value="100">
+      </div>
+      <div id="gravityBox" style="margin-top:10px">
+        <h2>HOW TO PLAY</h2>
+        <p style="font-size:12px;line-height:1.5;color:#b9c8ef">
+          Pick a tool, then click-drag on the canvas to build.
+          Drag a part while paused to move it. <b>Q / E</b> rotate the
+          selected part, <b>Del</b> removes it. <b>Space</b> play / pause.
+          Pin, rope and spring join two parts: click the first, then the second.
+          Joints glow yellow then red under stress — and snap when overloaded.
+        </p>
+      </div>
+    </aside>
+    <div id="stage">
+      <canvas id="game" width="1280" height="720"></canvas>
+      <div id="objective"></div>
+      <div id="hud"></div>
+      <div id="toast"></div>
+      <div id="result"><div class="card">
+        <h2 id="resultTitle">LEVEL COMPLETE</h2>
+        <p id="resultText"></p>
+        <p class="score" id="resultScore"></p>
+        <p id="resultDetail"></p>
+        <button id="btnRetry">↺ TRY AGAIN</button>
+        <button id="btnNext" class="ghost">NEXT LEVEL ▸</button>
+        <button id="btnFree" class="ghost">FREE PLAY</button>
+      </div></div>
+    </div>
+  </div>
+  <footer>
+    <b>GRAVITY LAB</b> — a hand-built 2D physics sandbox. Custom rigid-body engine, no libraries, no network.
+    Wood, steel, balls, wheels, balloons, ropes, springs, pins and bombs — build it, break it, rebuild it better.
+  </footer>
+</div>
+<script type="module" src="./src/main.js"></script>
+</body>
+</html>
