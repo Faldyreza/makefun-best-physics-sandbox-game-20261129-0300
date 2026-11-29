@@ -27,18 +27,21 @@ export function toolById(id) {
 export function spawnPart(toolId, x, y, x2, y2) {
   switch (toolId) {
     case 'wood': {
-      const len = Math.max(40, Math.hypot((x2 ?? x + 90) - x, (y2 ?? y) - y));
-      const ang = Math.atan2((y2 ?? y) - y, (x2 ?? x + 90) - x);
+      // (x, y) -> (x2, y2) are the beam's two ends; the body sits at the midpoint.
+      const ex = x2 ?? x + 90, ey = y2 ?? y;
+      const len = Math.max(40, Math.hypot(ex - x, ey - y));
+      const ang = Math.atan2(ey - y, ex - x);
       return makeBody({
-        shape: 'box', x, y, w: len, h: 14, angle: ang,
+        shape: 'box', x: (x + ex) / 2, y: (y + ey) / 2, w: len, h: 14, angle: ang,
         mass: 0.6 + len / 220, material: 'wood', color: '#c89b5a', restitution: 0.15,
       });
     }
     case 'steel': {
-      const len = Math.max(40, Math.hypot((x2 ?? x + 90) - x, (y2 ?? y) - y));
-      const ang = Math.atan2((y2 ?? y) - y, (x2 ?? x + 90) - x);
+      const ex = x2 ?? x + 90, ey = y2 ?? y;
+      const len = Math.max(40, Math.hypot(ex - x, ey - y));
+      const ang = Math.atan2(ey - y, ex - x);
       return makeBody({
-        shape: 'box', x, y, w: len, h: 10, angle: ang,
+        shape: 'box', x: (x + ex) / 2, y: (y + ey) / 2, w: len, h: 10, angle: ang,
         mass: 1.1 + len / 160, material: 'steel', color: '#9aa7bd', restitution: 0.1, friction: 0.4,
       });
     }

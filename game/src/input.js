@@ -5,7 +5,7 @@
 // the selected part, the wheel zooms, Space plays and pauses.
 
 import { spawnPart, partCost, TOOLS } from './parts.js';
-import { makeJoint, bodyLocalPoint } from './physics.js';
+import { bodyLocalPoint } from './physics.js';
 
 export class Input {
   constructor(game) {
@@ -141,8 +141,7 @@ export class Input {
         this.game.toast('Drag further to place a beam');
         return;
       }
-      const mx = (d.x1 + p.x) / 2, my = (d.y1 + p.y) / 2;
-      this.game.addPart(d.tool, mx, my, p.x, p.y);
+      this.game.addPart(d.tool, d.x1, d.y1, p.x, p.y);
     } else if (d.kind === 'move' && d.body) {
       if (!d.moved && d.wasRunning) this.game.setRunning(true);
     }
@@ -160,15 +159,15 @@ export class Input {
     const lb = bodyLocalPoint(secondBody, p.x, p.y);
     const tool = g.tool;
     if (tool === 'pin') {
-      g.world.addJoint(makeJoint('pin', first, secondBody, la.x, la.y, lb.x, lb.y, { breakLoad: 2600 }));
+      g.pinPoints('pin', first, fp.x, fp.y, secondBody, p.x, p.y, { breakLoad: 2600 });
       g.audio.click();
       g.toast('Pinned — watch it glow under load');
     } else if (tool === 'rope') {
-      g.world.addJoint(makeJoint('rope', first, secondBody, la.x, la.y, lb.x, lb.y));
+      g.pinPoints('rope', first, fp.x, fp.y, secondBody, p.x, p.y);
       g.audio.click();
       g.toast('Rope tied');
     } else if (tool === 'spring') {
-      g.world.addJoint(makeJoint('spring', first, secondBody, la.x, la.y, lb.x, lb.y, { stiffness: 0.5 }));
+      g.pinPoints('spring', first, fp.x, fp.y, secondBody, p.x, p.y, { stiffness: 0.5 });
       g.audio.click();
       g.toast('Spring attached');
     }

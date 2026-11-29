@@ -2,7 +2,7 @@
 // and the simulation controls, owns the world, checks each level's win
 // condition, and shows the end-of-level screen with the score.
 
-import { World, GRAVITY } from './physics.js';
+import { World, GRAVITY, makeJoint, bodyLocalPoint } from './physics.js';
 import { TOOLS, spawnPart, partCost } from './parts.js';
 import { levelDef, LEVEL_ORDER } from './levels.js';
 import { drawWorld } from './render.js';
@@ -134,6 +134,15 @@ class Game {
     if (isFinite(this.level.def.budget) && left <= 3) {
       this.toast(`Budget: ${left} part${left === 1 ? '' : 's'} left`);
     }
+  }
+
+  // Join two bodies at two world points (pin / rope / spring).
+  pinPoints(kind, a, wx1, wy1, b, wx2, wy2, opts) {
+    const la = bodyLocalPoint(a, wx1, wy1);
+    const lb = bodyLocalPoint(b, wx2, wy2);
+    const joint = makeJoint(kind, a, b, la.x, la.y, lb.x, lb.y, opts);
+    this.world.addJoint(joint);
+    return joint;
   }
 
   rotateSelected(delta) {

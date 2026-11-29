@@ -143,6 +143,33 @@ export class World {
 
   step(dt) {
     this.time += dt;
+    // Two half-steps: smaller steps keep tall pinned stacks stable, where a
+    // single big step lets the constraint solver overshoot and diverge.
+    const sub = dt / 2;
+    for (let s = 0; s < 2; s++) this.substep(sub);
+    // joint load -> stress colour + breaking
+    for (const j of [...this.joints]) {
+      const pa = bodyPoint(j.a, j.ax, j.ay);
+      const pb = bodyPoint(j.b, j.bx, j.by);
+      const stretch = Math.abs(Math.hypot(pb.x - pa.x, pb.y - pa.y) - j.rest);
+      const load = j.kind === 'pin' ? stretch * 22 : stretch * 6;
+      j.load = j.load * 0.85 + load * 0.15;
+      const ratio = j.breakLoad === Infinity ? 0 : j.load / j.breakLoad;
+      j.a.stress = Math.max(j.a.stress * 0.9, Math.min(ratio, 1.4));
+      j.b.stress = Math.max(j.b.stress * 0.9, Math.min(ratio, 1.4));
+      if (j.breakLoad !== Infinity && j.load > j.breakLoad) this.breakJoint(j, false);
+    }
+    for (const b of this.bodies) b.stress *= 0.92;
+    // particles
+    for (const p of this.particles) {
+      p.life -= dt;
+      p.x += p.vx * dt; p.y += p.vy * dt;
+      p.vy += 500 * dt; p.vx *= (1 - 1.2 * dt);
+    }
+    this.particles = this.particles.filter((p) => p.life > 0);
+  }
+
+  substep(dt) {
     const bodies = this.bodies;
     // integrate forces
     for (const b of bodies) {
@@ -154,6 +181,9 @@ export class World {
       // mild air drag
       b.vx *= (1 - 0.02 * dt * 60 * 0.016);
       b.vy *= (1 - 0.01 * dt * 60 * 0.016);
+      // safety net: no body may ever carry an absurd speed
+      const sp = Math.hypot(b.vx, b.vy);
+      if (sp > 2500) { b.vx *= 2500 / sp; b.vy *= 2500 / sp; }
       b.x += b.vx * dt;
       b.y += b.vy * dt;
       b.angle += b.angVel * dt;
@@ -167,36 +197,18 @@ export class World {
       if (speed < 4 && Math.abs(b.angVel) < 0.05) b.sleep += dt; else b.sleep = 0;
     }
     // constraints, relaxed
-    const iterations = 8;
+    const iterations = 6;
     for (let it = 0; it < iterations; it++) {
       for (const j of this.joints) this.solveJoint(j, it === 0);
     }
-    // collisions
-    for (let i = 0; i < bodies.length; i++) {
-      for (let k = i + 1; k < bodies.length; k++) {
-        this.collide(bodies[i], bodies[k]);
+    // collisions (two passes so a ground impulse reaches the top of a stack)
+    for (let pass = 0; pass < 2; pass++) {
+      for (let i = 0; i < bodies.length; i++) {
+        for (let k = i + 1; k < bodies.length; k++) {
+          this.collide(bodies[i], bodies[k]);
+        }
       }
     }
-    // joint load -> stress colour + breaking
-    for (const j of [...this.joints]) {
-      const pa = bodyPoint(j.a, j.ax, j.ay);
-      const pb = bodyPoint(j.b, j.bx, j.by);
-      const stretch = Math.abs(Math.hypot(pb.x - pa.x, pb.y - pa.y) - j.rest);
-      const load = j.kind === 'pin' ? stretch * 22 : stretch * 6;
-      j.load = j.load * 0.85 + load * 0.15;
-      const ratio = j.breakLoad === Infinity ? 0 : j.load / j.breakLoad;
-      j.a.stress = Math.max(j.a.stress * 0.9, Math.min(ratio, 1.4));
-      j.b.stress = Math.max(j.b.stress * 0.9, Math.min(ratio, 1.4));
-      if (j.breakLoad !== Infinity && j.load > j.breakLoad) this.breakJoint(j, false);
-    }
-    for (const b of bodies) b.stress *= 0.92;
-    // particles
-    for (const p of this.particles) {
-      p.life -= dt;
-      p.x += p.vx * dt; p.y += p.vy * dt;
-      p.vy += 500 * dt; p.vx *= (1 - 1.2 * dt);
-    }
-    this.particles = this.particles.filter((p) => p.life > 0);
   }
 
   solveJoint(j, firstPass) {
@@ -210,16 +222,16 @@ export class World {
     if (invSum === 0) return;
     if (j.kind === 'rope') {
       if (dist <= j.rest) return; // rope only pulls, never pushes
-      const corr = (dist - j.rest) * 0.5;
+      const corr = Math.max(-20, Math.min(20, (dist - j.rest) * 0.5));
       this.applyPointCorrection(a, pa, -dx * corr, -dy * corr, invSum);
       this.applyPointCorrection(b, pb, dx * corr, dy * corr, invSum);
     } else if (j.kind === 'spring') {
       const delta = dist - j.rest;
-      const f = delta * j.stiffness * 0.12;
+      const f = Math.max(-20, Math.min(20, delta * j.stiffness * 0.12));
       this.applyPointCorrection(a, pa, -dx * f, -dy * f, invSum);
       this.applyPointCorrection(b, pb, dx * f, dy * f, invSum);
     } else { // pin: hold the two points together
-      const corr = (dist - j.rest) * 0.5 * j.stiffness;
+      const corr = Math.max(-20, Math.min(20, (dist - j.rest) * 0.5 * j.stiffness));
       if (firstPass) {
         // record positional strain for the stress meter
         j.load = Math.max(j.load, Math.abs(dist - j.rest) * 18);
@@ -234,10 +246,13 @@ export class World {
     const w = body.invMass / invSum;
     body.x += cx * w;
     body.y += cy * w;
-    // a little torque so pinned beams rotate instead of sliding
+    // a gentle torque so a beam pinned at one end swings instead of only
+    // sliding; deliberately small and clamped, or a tall pinned stack
+    // feeds its own rotation back into the solver and explodes.
     const rx = point.x - body.x, ry = point.y - body.y;
     const torque = (rx * cy - ry * cx) * body.invInertia * 0.6;
-    body.angle += torque * 0.02;
+    const dAngle = Math.max(-0.004, Math.min(0.004, torque * 0.005));
+    body.angle += dAngle;
   }
 
   collide(a, b) {
@@ -259,7 +274,7 @@ export class World {
     const rvx = b.vx - a.vx, rvy = b.vy - a.vy;
     const vn = rvx * nx + rvy * ny;
     if (vn < 0) {
-      const e = Math.min(a.restitution, b.restitution);
+      const e = -vn > 60 ? Math.min(a.restitution, b.restitution) : 0;
       const jimp = (-(1 + e) * vn) / (a.invMass + b.invMass);
       this.applyImpulse(a, -nx * jimp, -ny * jimp);
       this.applyImpulse(b, nx * jimp, ny * jimp);
@@ -280,18 +295,22 @@ export class World {
       if (ox < oy) { dx = local.x >= 0 ? 1 : -1; dy = 0; }
       else { dx = 0; dy = local.y >= 0 ? 1 : -1; }
       const ca = Math.cos(box.angle), sa = Math.sin(box.angle);
-      const wx = dx * ca - dy * sa, wy = dx * sa + dy * ca;
-      dx = wx; dy = wy; dist = 0.0001;
+      const rx = dx * ca - dy * sa, ry = dx * sa + dy * ca;
+      dx = rx; dy = ry;
+      dist = 0.0001;
     } else { dx /= dist; dy /= dist; }
+    // (dx, dy) points from the box toward the circle. separate() and the
+    // impulse below take the axis from the circle toward the box, so negate.
+    const nx = -dx, ny = -dy;
     const overlap = c.r - dist;
-    this.separate(c, box, dx, dy, overlap);
+    this.separate(c, box, nx, ny, overlap);
     const rvx = box.vx - c.vx, rvy = box.vy - c.vy;
-    const vn = rvx * dx + rvy * dy;
+    const vn = rvx * nx + rvy * ny;
     if (vn < 0) {
-      const e = Math.min(c.restitution, box.restitution);
+      const e = -vn > 60 ? Math.min(c.restitution, box.restitution) : 0;
       const jimp = (-(1 + e) * vn) / (c.invMass + box.invMass);
-      this.applyImpulse(c, -dx * jimp, -dy * jimp);
-      this.applyImpulse(box, dx * jimp, dy * jimp);
+      this.applyImpulse(c, -nx * jimp, -ny * jimp);
+      this.applyImpulse(box, nx * jimp, ny * jimp);
       this.impact(c, box, -vn);
     }
   }
@@ -319,7 +338,7 @@ export class World {
     const rvx = b.vx - a.vx, rvy = b.vy - a.vy;
     const vn = rvx * nx + rvy * ny;
     if (vn < 0) {
-      const e = Math.min(a.restitution, b.restitution);
+      const e = -vn > 60 ? Math.min(a.restitution, b.restitution) : 0;
       const jimp = (-(1 + e) * vn) / (a.invMass + b.invMass);
       this.applyImpulse(a, -nx * jimp, -ny * jimp);
       this.applyImpulse(b, nx * jimp, ny * jimp);
@@ -352,10 +371,14 @@ export class World {
   }
 
   separate(a, b, nx, ny, overlap) {
+    // A little slop: resting contact may sink half a pixel without being
+    // shoved back every step, which stops resting stacks jittering.
+    const push = Math.max(0, overlap - 0.5);
+    if (push <= 0) return;
     const total = a.invMass + b.invMass;
     if (total === 0) return;
-    const pushA = overlap * (a.invMass / total);
-    const pushB = overlap * (b.invMass / total);
+    const pushA = push * (a.invMass / total);
+    const pushB = push * (b.invMass / total);
     a.x -= nx * pushA; a.y -= ny * pushA;
     b.x += nx * pushB; b.y += ny * pushB;
   }
